@@ -135,17 +135,17 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
 .sum-card .sa{font-size:16.5px;font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
 .today-pill{margin-left:auto;background:none;border:1px solid #3a423a;color:var(--accent);border-radius:999px;padding:5px 13px;font-weight:600;font-size:11.5px;white-space:nowrap}
 .daylist{background:#141814;border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:12px}
-.day{display:flex;align-items:center;gap:8px;padding:6px 12px 6px 14px;min-height:36px;border-bottom:1px solid #1e241e;cursor:pointer}
+.day{display:flex;align-items:center;gap:7px;padding:3px 12px 3px 14px;min-height:29px;border-bottom:1px solid #1e241e;cursor:pointer}
 .day:last-child{border-bottom:0}
 .day .dcol{width:44px;flex:none;display:flex;align-items:baseline;gap:4px}
-.day .dnum{font-size:15px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+.day .dnum{font-size:13.5px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
 .day .dwd{font-size:10.5px;color:var(--mut);font-weight:600}
 .day .dwd.sat{color:var(--sat)}.day .dwd.sun{color:var(--sun)}
 .day.off .dnum{color:#8b948c}
 .day .mid{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px}
-.day .tm{font-size:13px;font-weight:600;white-space:nowrap}
-.day .sub{color:var(--mut);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.day .tot{font-size:14px;font-weight:600;color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
+.day .tm{font-size:12px;font-weight:600;white-space:nowrap}
+.day .sub{color:var(--mut);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.day .tot{font-size:13px;font-weight:600;color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
 .day .chev{color:#8b948c;font-size:11px;flex:none}
 .day.off .mid{color:#8b948c;font-size:13px}
 .detail{background:#1a1f1a;padding:10px 14px;border-bottom:1px solid #1e241e;font-size:11px}
@@ -488,7 +488,7 @@ function allowanceCardHtml(sum){
   h+='<div class="allow-row"><div><div class="al">'+title+'</div><div class="as">'+condTxt+'</div></div>'+
    (a.ruleType!=="none"?'<div class="ar"><span>条件未達成でも支給</span><label class="switch"><input type="checkbox" '+(a.granted?"checked":"")+' onchange="toggleOverride(\''+a.id+'\',this.checked)"><i></i></label></div>':"")+"</div>";
  }
- h+='<p class="allow-note">何も触らなければ、条件を達成した手当が自動で適用されます。条件未達成でも貰えた月は「条件未達成でも支給」をONにすると、その月だけ特例として報酬見込に満額入ります（他の月には影響しません）。上のランクの特例は「報酬見込の内訳」から選べます。</p></div>';
+ h+='</div>';
  return h;
 }
 
@@ -663,7 +663,7 @@ function renderRecords(){
    html+='<div style="height:8px"></div><button class="btn btn-sub" onclick="showCashTips(\''+ds+'\')">現金チップ（'+yen(cash)+"）</button></div>";
   }
  }
- html+='</div><p class="desc">日をタップすると、項目・時給分（通常／深夜）・バック内訳・その日の合計と、その日の現金チップが開きます。右の金額はその日の合計（時給分＋バック）で、月次手当と現金チップは含みません。現金チップは出勤記録がない日でも記録できます。</p>';
+ html+='</div>';
  $("#app").innerHTML=html;
 }
 window.goToday=()=>{view.ym=fmtDate(businessToday()).slice(0,7);view.expandedDay=fmtDate(businessToday());renderRecords()};
