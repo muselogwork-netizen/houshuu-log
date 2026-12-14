@@ -804,11 +804,13 @@ function parseImport(text,baseDate){
  for(const c of cfg.categories){catNames.push({name:c.label,cat:c});if(c.alias)catNames.push({name:c.alias,cat:c})}
  catNames.push({name:"生搾り",cat:catOf(cfg,"namashibori")});
  catNames.push({name:"オリシャン",cat:catOf(cfg,"orishan")});
+ if(catOf(cfg,"drink"))catNames.push({name:"D",cat:catOf(cfg,"drink")});
  catNames.sort((a,b)=>b.name.length-a.name.length);
  const priceNames=Object.keys(priceMap).sort((a,b)=>b.length-a.length);
  const lines=text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
  for(const rawLine of lines){
-  let line=rawLine.replace(/[　\s]+/g," ").replace(/：/g,":");
+  let line=rawLine.replace(/[０-９Ａ-Ｚａ-ｚ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0))
+   .replace(/(\d),(\d)/g,"$1$2").replace(/[　\s]+/g," ").replace(/：/g,":");
   /* date */
   let m=line.match(/(\d{4})[\/\-年](\d{1,2})[\/\-月](\d{1,2})日?/);
   let dateStr=null;
@@ -820,13 +822,23 @@ function parseImport(text,baseDate){
    line=line.replace(m[0],"").trim();
    if(!line)continue;
   }
-  /* time range */
-  m=line.match(/(\d{1,2}:\d{2})\s*[~〜\-–—]\s*(\d{1,2}:\d{2})/);
+  /* time range (17:00~25:30 / 1700-130 / 1645〜2530 など) */
+  m=line.match(/(\d{1,2}:\d{2}|\d{3,4})\s*[~〜\-–—]\s*(\d{1,2}:\d{2}|\d{3,4})(?!\d)/);
   if(m){
-   if(!cur||cur.startTime)newEntry(cur?cur.workDate:baseDate);
-   cur.startTime=m[1];cur.endTime=m[2];
-   line=line.replace(m[0],"").trim();
-   if(!line)continue;
+   const parseT=t=>{
+    if(t.includes(":")){const[a,b]=t.split(":").map(Number);return(a<=29&&b<60)?a*60+b:null}
+    const h=+t.slice(0,-2),min=+t.slice(-2);
+    return(h<=29&&min<60)?h*60+min:null;
+   };
+   const st=parseT(m[1]);let en=parseT(m[2]);
+   if(st!=null&&en!=null){
+    if(en<=st)en+=24*60; /* 1700-130 → 17:00〜25:30 */
+    if(!cur||cur.startTime)newEntry(cur?cur.workDate:baseDate);
+    cur.startTime=pad(Math.floor(st/60))+":"+pad(st%60);
+    cur.endTime=pad(Math.floor(en/60))+":"+pad(en%60);
+    line=line.replace(m[0],"").trim();
+    if(!line)continue;
+   }
   }
   if(!cur)newEntry(baseDate);
   /* tokenise by separators */
@@ -838,7 +850,7 @@ function parseImport(text,baseDate){
    /* price items first (longest) */
    for(const name of priceNames){
     if(tok.startsWith(name)){
-     const rest=tok.slice(name.length);
+     const rest=tok.slice(name.length).replace(/本$/,"");
      if(rest===""||/^\d+(\.\d+)?$/.test(rest)){
       const count=rest===""?1:+rest,p=priceMap[name];
       const targetCat=catOf(cfg,p.target);
@@ -853,7 +865,8 @@ function parseImport(text,baseDate){
    if(handled)continue;
    for(const cn of catNames){
     if(tok.startsWith(cn.name)){
-     const rest=tok.slice(cn.name.length);
+     let rest=tok.slice(cn.name.length);
+     if(cn.cat.kind==="yen")rest=rest.replace(/円$/,""); /* 日払い5000円 */
      if(rest===""||/^\d+(\.\d+)?$/.test(rest)){
       const v=rest===""?0:+rest;
       if(["dailyPay","namashibori","drink","orishan","chip"].includes(cn.cat.id))cur[cn.cat.id]=v;
