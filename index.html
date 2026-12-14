@@ -52,7 +52,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-height:38px}
 .seg{display:flex;background:#151915;border-radius:12px;padding:3px;margin-bottom:18px}
 .seg button{flex:1;border:0;background:none;padding:7px;border-radius:9px;font-weight:500;font-size:12px;color:var(--mut)}
 .seg button.on{background:#262c26;color:var(--ink)}
-.scope-seg{margin-bottom:10px}.scope-seg button.on{background:var(--btn-dark);color:#fff}
+.scope-seg{margin-bottom:0}.scope-seg button{padding:11px 7px;font-size:13px;min-height:42px}.scope-seg button.on{background:var(--btn-dark);color:#fff}
 .mut{color:var(--mut);font-size:11px}
 .desc{color:var(--mut);font-size:11px;line-height:1.75;margin:0 0 18px}
 .err{color:var(--danger);font-size:12.5px;font-weight:600;margin:8px 0;min-height:20px}
@@ -1060,8 +1060,8 @@ function allowancesHtml(){
    '<div class="row"><div class="field"><label>付き方</label><select id="al'+i+'_mode">'+
    [["additive","加算"],["highest","グループ内最高のみ"]].map(o=>'<option value="'+o[0]+'"'+(a.mode===o[0]?" selected":"")+">"+o[1]+"</option>").join("")+"</select></div>"+
    '<div class="field"><label>グループ名</label><input id="al'+i+'_group" value="'+esc(a.group||"")+'"></div></div>'+
-   '<div class="row"><div class="field"><label>反映範囲</label><select id="al'+i+'_scope">'+
-   [["from","翌月以降も"],["month","当月のみ"]].map(o=>'<option value="'+o[0]+'"'+((a.scope||"from")===o[0]?" selected":"")+">"+o[1]+"</option>").join("")+"</select></div></div>"+
+   '<div class="row"><div class="field"><label>反映範囲</label><input type="hidden" id="al'+i+'_scope" value="'+((a.scope==="month")?"month":"from")+'"><div class="seg scope-seg">'+
+   [["from","翌月以降も"],["month","当月のみ"]].map(o=>'<button type="button" class="'+(((a.scope||"from")===o[0])?"on":"")+'" onclick="setAllowanceScope('+i+',\''+o[0]+'\',this)">'+o[1]+"</button>").join("")+"</div></div></div>"+
    '<button class="del-text" onclick="delAllowance('+i+')">この手当を削除</button></div>';
  });
  h+='<button class="btn" onclick="saveAllowances()">保存</button>'+
@@ -1081,6 +1081,7 @@ function readAllowances(){
   scope:document.getElementById("al"+i+"_scope").value}));
  return cfg;
 }
+window.setAllowanceScope=(i,val,btn)=>{const el=document.getElementById("al"+i+"_scope");if(el)el.value=val;if(btn&&btn.parentNode)btn.parentNode.querySelectorAll("button").forEach(b=>b.classList.toggle("on",b===btn))};
 window.saveAllowances=()=>{saveAllowancesScoped(readAllowances());pendingAllowances=null;toast("保存しました");renderSettings()};
 window.addAllowance=()=>{const cfg=readAllowances();cfg.allowances.push({id:uid(),name:"新しい手当",amount:0,ruleType:"days",threshold:20,group:"",mode:"additive",scope:"from"});pendingAllowances=cfg.allowances;pendingAllowancesYm=view.settingsYm;renderSettings()};
 window.delAllowance=i=>{if(!confirm("削除しますか？"))return;const cfg=readAllowances();const target=cfg.allowances[i];cfg.allowances.splice(i,1);
