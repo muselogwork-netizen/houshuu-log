@@ -317,8 +317,7 @@ function allowanceResults(ym,cfg,days,hours){
  const overrides={};(S.allowanceOverrides||[]).filter(o=>o.month===ym).forEach(o=>overrides[o.allowanceId]=o.granted);
  const items=cfg.allowances.map(a=>{
   let met=false;
-  if(a.ruleType==="none")met=true;
-  else if(a.ruleType==="days")met=days>=(a.threshold||0);
+  if(a.ruleType==="days")met=days>=(a.threshold||0);
   else if(a.ruleType==="hours")met=hours>=(a.threshold||0);
   const granted=!!overrides[a.id];
   return{...a,met,granted,applied:false,amountApplied:0};
@@ -549,12 +548,12 @@ function allowanceCardHtml(sum){
   const cur=a.ruleType==="days"?sum.days:sum.hours;
   const remain=Math.max(0,(a.threshold||0)-cur);
   const remainTxt=a.ruleType==="days"?Math.ceil(remain)+"日":Math.ceil(remain)+"時間";
-  const condTxt=a.ruleType==="none"?"無条件":a.ruleType==="days"?a.threshold+"日で"+yen(a.amount):a.threshold+"時間で"+yen(a.amount);
-  const title=a.ruleType==="none"?esc(a.name)+" "+yen(a.amount)
+  const condTxt=a.ruleType==="none"?"無条件・ONにした月だけ支給":a.ruleType==="days"?a.threshold+"日で"+yen(a.amount):a.threshold+"時間で"+yen(a.amount);
+  const title=a.ruleType==="none"?(a.applied?esc(a.name)+" 支給 "+yen(a.amountApplied||a.amount):esc(a.name)+" "+yen(a.amount))
    :a.applied?esc(a.name)+" 支給 "+yen(a.amountApplied||a.amount)
    :esc(a.name)+"まで あと"+remainTxt;
   h+='<div class="allow-row"><div><div class="al">'+title+'</div><div class="as">'+condTxt+'</div></div>'+
-   (a.ruleType!=="none"?'<div class="ar"><span>条件未達成でも支給</span><label class="switch"><input type="checkbox" '+(a.granted?"checked":"")+' onchange="toggleOverride(\''+a.id+'\',this.checked)"><i></i></label></div>':"")+"</div>";
+   '<div class="ar"><span>'+(a.ruleType==="none"?"支給":"条件未達成でも支給")+'</span><label class="switch"><input type="checkbox" '+(a.granted?"checked":"")+' onchange="toggleOverride(\''+a.id+'\',this.checked)"><i></i></label></div>'+"</div>";
  }
  h+='</div>';
  return h;
@@ -591,16 +590,16 @@ window.showBreakdown=()=>{
   h+="<h3>手当</h3>";
   for(const a of sum.allowances){
    const cur=a.ruleType==="days"?sum.days:a.ruleType==="hours"?Math.floor(sum.hours*10)/10:null;
-   const prog=a.ruleType==="none"?1:Math.min(1,(cur||0)/(a.threshold||1));
+   const prog=a.ruleType==="none"?(a.applied?1:0):Math.min(1,(cur||0)/(a.threshold||1));
    h+='<div class="listrow"><div style="flex:1"><b>'+esc(a.name)+"</b> "+yen(a.amount)+
-    '<div class="mut">'+(a.ruleType==="none"?"無条件":(a.ruleType==="days"?"出勤"+a.threshold+"日":"勤務"+a.threshold+"時間")+
+    '<div class="mut">'+(a.ruleType==="none"?"無条件・ONにした月だけ支給":(a.ruleType==="days"?"出勤"+a.threshold+"日":"勤務"+a.threshold+"時間")+
      "（現在 "+cur+(a.ruleType==="days"?"日":"時間")+"）")+
     (a.applied?" ・支給":"")+"</div>"+
     '<div class="progress"><i style="width:'+Math.round(prog*100)+'%"></i></div></div>'+
-    (a.ruleType!=="none"?'<div style="text-align:center"><div class="mut">特例</div><label class="switch"><input type="checkbox" '+
-     (a.granted?"checked":"")+' onchange="toggleOverride(\''+a.id+"',this.checked)\"><i></i></label></div>":"")+"</div>";
+    '<div style="text-align:center"><div class="mut">'+(a.ruleType==="none"?"支給":"特例")+'</div><label class="switch"><input type="checkbox" '+
+     (a.granted?"checked":"")+' onchange="toggleOverride(\''+a.id+"',this.checked)\"><i></i></label></div>"+"</div>";
   }
-  h+='<p class="mut">特例をオンにすると、条件未達成でもその月だけ満額が報酬見込に入ります。何も触らなければ条件達成時に自動で支給されます。</p>';
+  h+='<p class="mut">特例をオンにすると、条件未達成でもその月だけ満額が報酬見込に入ります。無条件手当は、オンにした月だけ支給されます。</p>';
  }
  openSheet(h+'<button class="btn btn-sub" onclick="closeSheet()">閉じる</button>');
 };
@@ -608,6 +607,7 @@ window.toggleOverride=(id,on)=>{
  S.allowanceOverrides=(S.allowanceOverrides||[]).filter(o=>!(o.month===view.ym&&o.allowanceId===id));
  if(on)S.allowanceOverrides.push({month:view.ym,allowanceId:id,granted:true});
  persist();renderHome();
+ if($("#sheetRoot").innerHTML.includes("<h2>内訳</h2>"))showBreakdown();
 };
 window.editActual=kind=>{
  if(view.mode==="year"){
@@ -1049,7 +1049,7 @@ function allowancesHtml(){
  const cfg=getConfig(view.settingsYm);
  if(pendingAllowancesYm!==view.settingsYm){pendingAllowances=null;pendingAllowancesYm=view.settingsYm}
  const list=pendingAllowances||cfg.allowances;
- let h='<h2>手当</h2><p class="desc">条件は「出勤日数」「勤務時間（支給対象）」「無条件」から選べます。「無条件」は条件なしで毎月そのまま支給されます。「グループ内最高のみ」は同じグループ名の中で達成した最高額だけ（例: 出勤時間手当）、「加算」は条件を満たせばそのまま加算されます（例: ジム手当・幹部手当）。「反映範囲」は手当ごとに選べます。</p>';
+ let h='<h2>手当</h2><p class="desc">条件は「出勤日数」「勤務時間（支給対象）」「無条件」から選べます。「無条件」は自動では支給されず、ホームの手当カードでONにした月だけ支給されます。「グループ内最高のみ」は同じグループ名の中で達成した最高額だけ（例: 出勤時間手当）、「加算」は条件を満たせばそのまま加算されます（例: ジム手当・幹部手当）。「反映範囲」は手当ごとに選べます。</p>';
  list.forEach((a,i)=>{
   h+='<div class="form-card">'+
    '<div class="row"><div class="field"><label>手当名</label><input id="al'+i+'_name" value="'+esc(a.name)+'"></div>'+
