@@ -242,24 +242,45 @@ function saveConfigFrom(ym,config){
  S.configVersions.sort((a,b)=>a.effectiveFromMonth<b.effectiveFromMonth?-1:1);
  persist();
 }
-function saveConfigMonthOnly(ym,config){
- // 当月のみ: その月のバージョンだけ保存し、翌月以降は変更前の設定のままにする
- const nextYm=addMonth(ym,1);
+function saveAllowancesScoped(cfg,deleted){
+ // 手当ごとに反映範囲を適用する。cfg.allowances の各要素に scope("from"|"month") が付いている。
+ // from: その月以降の全月に反映 / month: 当月のみ（翌月以降は変更前の状態を維持）
+ const ym=view.settingsYm,nextYm=addMonth(ym,1);
+ const clean=a=>{const{scope,...rest}=a;return JSON.parse(JSON.stringify(rest))};
+ const edited=cfg.allowances||[];
  const oldNextConfig=getConfig(nextYm); // 変更前に翌月へ適用されていた設定
- S.configVersions=(S.configVersions||[]).filter(v=>v.effectiveFromMonth!==ym);
- S.configVersions.push({effectiveFromMonth:ym,config:JSON.parse(JSON.stringify(config))});
- // 翌月開始のバージョンが無ければ、旧設定で作って翌月以降への波及を止める
- if(!S.configVersions.some(v=>v.effectiveFromMonth===nextYm)){
-  S.configVersions.push({effectiveFromMonth:nextYm,config:JSON.parse(JSON.stringify(oldNextConfig))});
+ const applyFrom=list=>{
+  let out=(list||[]).map(a=>JSON.parse(JSON.stringify(a)));
+  for(const a of edited){
+   if(a.scope==="month")continue;
+   const i=out.findIndex(x=>x.id===a.id);
+   if(i>=0)out[i]=clean(a);else out.push(clean(a));
+  }
+  if(deleted&&deleted.scope!=="month")out=out.filter(x=>x.id!==deleted.id);
+  return out;
+ };
+ const hasMonthScope=edited.some(a=>a.scope==="month")||(deleted&&deleted.scope==="month");
+ const versions=(S.configVersions||[]).filter(v=>v.effectiveFromMonth<ym);
+ // 当月のバージョン
+ versions.push({effectiveFromMonth:ym,config:{...JSON.parse(JSON.stringify(cfg)),allowances:edited.map(clean)}});
+ // 翌月以降の既存バージョンには from の手当だけ反映（month はそのまま）
+ const later=(S.configVersions||[]).filter(v=>v.effectiveFromMonth>ym);
+ for(const v of later){
+  const c=JSON.parse(JSON.stringify(v.config));
+  c.allowances=applyFrom(c.allowances);
+  versions.push({effectiveFromMonth:v.effectiveFromMonth,config:c});
  }
- S.configVersions.sort((a,b)=>a.effectiveFromMonth<b.effectiveFromMonth?-1:1);
+ // 当月のみの変更が翌月へ漏れないよう、翌月開始バージョンが無ければ旧設定（from反映済み）で作る
+ if(hasMonthScope&&!later.some(v=>v.effectiveFromMonth===nextYm)){
+  const c=JSON.parse(JSON.stringify(oldNextConfig));
+  c.allowances=applyFrom(c.allowances);
+  versions.push({effectiveFromMonth:nextYm,config:c});
+ }
+ versions.sort((a,b)=>a.effectiveFromMonth<b.effectiveFromMonth?-1:1);
+ S.configVersions=versions;
  persist();
 }
-let allowanceScope="from"; // "from"=翌月以降も反映 / "month"=当月のみ
-function saveAllowancesScoped(cfg){
- if(allowanceScope==="month")saveConfigMonthOnly(view.settingsYm,cfg);
- else saveConfigFrom(view.settingsYm,cfg);
-}
+let pendingAllowances=null,pendingAllowancesYm=null; // 追加・削除の再描画で入力途中の内容を保持
 const catOf=(cfg,id)=>cfg.categories.find(c=>c.id===id);
 
 /* ---------- calc ---------- */
@@ -1026,8 +1047,10 @@ window.saveWage=()=>{
 };
 function allowancesHtml(){
  const cfg=getConfig(view.settingsYm);
- let h='<h2>手当</h2><p class="desc">条件は「出勤日数」「勤務時間（支給対象）」「無条件」から選べます。「無条件」は条件なしで毎月そのまま支給されます。「グループ内最高のみ」は同じグループ名の中で達成した最高額だけ（例: 出勤時間手当）、「加算」は条件を満たせばそのまま加算されます（例: ジム手当・幹部手当）。</p>';
- cfg.allowances.forEach((a,i)=>{
+ if(pendingAllowancesYm!==view.settingsYm){pendingAllowances=null;pendingAllowancesYm=view.settingsYm}
+ const list=pendingAllowances||cfg.allowances;
+ let h='<h2>手当</h2><p class="desc">条件は「出勤日数」「勤務時間（支給対象）」「無条件」から選べます。「無条件」は条件なしで毎月そのまま支給されます。「グループ内最高のみ」は同じグループ名の中で達成した最高額だけ（例: 出勤時間手当）、「加算」は条件を満たせばそのまま加算されます（例: ジム手当・幹部手当）。「反映範囲」は手当ごとに選べます。</p>';
+ list.forEach((a,i)=>{
   h+='<div class="form-card">'+
    '<div class="row"><div class="field"><label>手当名</label><input id="al'+i+'_name" value="'+esc(a.name)+'"></div>'+
    '<div class="field"><label>条件の種類</label><select id="al'+i+'_rule" onchange="document.getElementById(\'al'+i+'_thWrap\').style.display=this.value===\'none\'?\'none\':\'block\'">'+
@@ -1037,30 +1060,34 @@ function allowancesHtml(){
    '<div class="row"><div class="field"><label>付き方</label><select id="al'+i+'_mode">'+
    [["additive","加算"],["highest","グループ内最高のみ"]].map(o=>'<option value="'+o[0]+'"'+(a.mode===o[0]?" selected":"")+">"+o[1]+"</option>").join("")+"</select></div>"+
    '<div class="field"><label>グループ名</label><input id="al'+i+'_group" value="'+esc(a.group||"")+'"></div></div>'+
+   '<div class="row"><div class="field"><label>反映範囲</label><select id="al'+i+'_scope">'+
+   [["from","翌月以降も"],["month","当月のみ"]].map(o=>'<option value="'+o[0]+'"'+((a.scope||"from")===o[0]?" selected":"")+">"+o[1]+"</option>").join("")+"</select></div></div>"+
    '<button class="del-text" onclick="delAllowance('+i+')">この手当を削除</button></div>';
  });
- h+='<div class="field" style="margin-bottom:6px"><label>反映範囲（保存・追加・削除に適用）</label></div>'+
-  '<div class="seg scope-seg"><button id="scopeMonth" class="'+(allowanceScope==="month"?"on":"")+'" onclick="setAllowanceScope(\'month\')">当月のみ</button>'+
-  '<button id="scopeFrom" class="'+(allowanceScope==="from"?"on":"")+'" onclick="setAllowanceScope(\'from\')">翌月以降も反映</button></div>'+
-  '<button class="btn" onclick="saveAllowances()">保存</button>'+
+ h+='<button class="btn" onclick="saveAllowances()">保存</button>'+
   '<div style="height:10px"></div><button class="btn btn-sub" onclick="addAllowance()">手当を追加</button>';
  return h;
 }
 function readAllowances(){
  const cfg=getConfig(view.settingsYm);
- cfg.allowances=cfg.allowances.map((a,i)=>({...a,
+ const base=(pendingAllowancesYm===view.settingsYm&&pendingAllowances)||cfg.allowances;
+ cfg.allowances=base.map((a,i)=>({...a,
   name:document.getElementById("al"+i+"_name").value.trim()||a.name,
   amount:+document.getElementById("al"+i+"_amount").value||0,
   ruleType:document.getElementById("al"+i+"_rule").value,
   threshold:+document.getElementById("al"+i+"_th").value||0,
   group:document.getElementById("al"+i+"_group").value.trim(),
-  mode:document.getElementById("al"+i+"_mode").value}));
+  mode:document.getElementById("al"+i+"_mode").value,
+  scope:document.getElementById("al"+i+"_scope").value}));
  return cfg;
 }
-window.setAllowanceScope=v=>{allowanceScope=v;const a=document.getElementById("scopeMonth"),b=document.getElementById("scopeFrom");if(a)a.classList.toggle("on",v==="month");if(b)b.classList.toggle("on",v==="from")};
-window.saveAllowances=()=>{saveAllowancesScoped(readAllowances());toast(allowanceScope==="month"?"当月のみに保存しました":"翌月以降も反映して保存しました");renderSettings()};
-window.addAllowance=()=>{const cfg=readAllowances();cfg.allowances.push({id:uid(),name:"新しい手当",amount:0,ruleType:"days",threshold:20,group:"",mode:"additive"});saveAllowancesScoped(cfg);renderSettings()};
-window.delAllowance=i=>{if(!confirm("削除しますか？"))return;const cfg=readAllowances();cfg.allowances.splice(i,1);saveAllowancesScoped(cfg);renderSettings()};
+window.saveAllowances=()=>{saveAllowancesScoped(readAllowances());pendingAllowances=null;toast("保存しました");renderSettings()};
+window.addAllowance=()=>{const cfg=readAllowances();cfg.allowances.push({id:uid(),name:"新しい手当",amount:0,ruleType:"days",threshold:20,group:"",mode:"additive",scope:"from"});pendingAllowances=cfg.allowances;pendingAllowancesYm=view.settingsYm;renderSettings()};
+window.delAllowance=i=>{if(!confirm("削除しますか？"))return;const cfg=readAllowances();const target=cfg.allowances[i];cfg.allowances.splice(i,1);
+ const existed=getConfig(view.settingsYm).allowances.some(a=>a.id===target.id);
+ if(existed){saveAllowancesScoped(cfg,{id:target.id,scope:target.scope||"from"});pendingAllowances=null}
+ else{pendingAllowances=cfg.allowances;pendingAllowancesYm=view.settingsYm}
+ renderSettings()};
 function categoriesHtml(){
  const cfg=getConfig(view.settingsYm);
  let h='<h2>読込項目</h2><p class="desc">名前を変えると、この月以降のコピペ取込でも新しい名前で読み取ります。略称（例: d、生）も読み取りに使います。</p>';
