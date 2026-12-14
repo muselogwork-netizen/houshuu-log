@@ -894,19 +894,36 @@ function renderAuth(){
   '<div class="field"><label>メールアドレス</label><input id="authEmail" type="email" autocomplete="email"></div>'+
   '<div class="field"><label>パスワード</label><input id="authPass" type="password" autocomplete="current-password"></div>'+
   '<div id="authErr" class="err"></div>'+
-  '<button class="btn" onclick="doAuth()">'+(authMode==="login"?"ログイン":"登録する")+"</button>"+
+  '<button class="btn" onclick="doAuth(this)">'+(authMode==="login"?"ログイン":"登録する")+"</button>"+
   '<p class="mut">同じアカウントでログインすれば、機種変更してもデータが引き継げます。</p></div>';
 }
-window.doAuth=async()=>{
+window.doAuth=async(btn)=>{
  const email=$("#authEmail").value.trim(),password=$("#authPass").value;
- const err=$("#authErr");err.textContent="";
+ const err=$("#authErr");err.style.color="";err.textContent="";
+ if(!email||!password){err.textContent="メールアドレスとパスワードを入力してね。";return}
+ const label=btn.textContent;btn.disabled=true;btn.style.opacity=".6";
+ btn.textContent=authMode==="login"?"ログイン中…":"登録中…";
+ err.style.color="#16a34a";err.textContent=authMode==="login"?"ログインしています…":"登録しています…";
  const res=authMode==="login"
   ?await sb.auth.signInWithPassword({email,password})
   :await sb.auth.signUp({email,password});
- if(res.error){err.textContent=res.error.message;return}
- if(authMode==="signup"&&!res.data.session){
-  err.textContent="確認メールを送りました。メール内のリンクを開いてからログインしてね。";return;
+ btn.disabled=false;btn.style.opacity="";btn.textContent=label;
+ if(res.error){
+  err.style.color="";
+  const m=res.error.message||"";
+  const wait=m.match(/after (\d+) seconds/);
+  err.textContent=wait?("少し待ってね。あと"+wait[1]+"秒後に、もう一度押せるよ。確認メールが届いていたら、メール内のリンクを開いてね。")
+   :/already registered/i.test(m)?"このメールアドレスは登録済みだよ。「ログイン」から入ってね。"
+   :/invalid login credentials/i.test(m)?"メールアドレスかパスワードが違うみたい。確認してね。"
+   :/email not confirmed/i.test(m)?"確認メール内のリンクを先に開いてね。"
+   :("うまくいかなかった："+m);
+  return;
  }
+ if(authMode==="signup"&&!res.data.session){
+  err.style.color="#16a34a";
+  err.textContent="✓ 登録できたよ。確認メールを送ったから、メール内のリンクを開いてからログインしてね。";return;
+ }
+ err.style.color="#16a34a";err.textContent="✓ できたよ。読み込み中…";
  user=res.data.user;await loadData();render();
 };
 (async()=>{
