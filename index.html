@@ -235,7 +235,8 @@ function getConfig(ym){
  return best?JSON.parse(JSON.stringify(best.config)):defaultConfig();
 }
 function saveConfigFrom(ym,config){
- S.configVersions=(S.configVersions||[]).filter(v=>v.effectiveFromMonth!==ym);
+ // その月以降はすべて同じ設定にする: ym以降の既存バージョンは削除し、過去月だけ残す
+ S.configVersions=(S.configVersions||[]).filter(v=>v.effectiveFromMonth<ym);
  S.configVersions.push({effectiveFromMonth:ym,config:JSON.parse(JSON.stringify(config))});
  S.configVersions.sort((a,b)=>a.effectiveFromMonth<b.effectiveFromMonth?-1:1);
  persist();
