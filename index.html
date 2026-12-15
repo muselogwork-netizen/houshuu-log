@@ -155,7 +155,8 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
 .imp-center{flex:1;min-width:0;text-align:center}
 .imp-biz{display:flex;flex-direction:column;align-items:center;gap:8px;margin-bottom:12px}
 .imp-date-input{width:170px;max-width:100%;box-sizing:border-box;text-align:center;background:#0e110e;border:1px solid #333a33;border-radius:12px;padding:10px 8px;font-size:16px;font-weight:600;color:var(--ink);outline:none}
-.circle-arrow{width:44px;height:44px;flex:none;border-radius:50%;border:0;background:#20261f;color:#c8d2c8;font-size:20px}
+.circle-arrow{width:44px;height:44px;flex:none;border-radius:50%;border:0;background:#20261f;color:#c8d2c8;font-size:20px;display:flex;align-items:center;justify-content:center;padding:0;line-height:1}
+.circle-arrow svg{display:block;flex:none}
 .biz-badge{display:inline-block;background:var(--btn);color:#fff;font-weight:600;font-size:12.5px;border-radius:999px;padding:6px 20px}
 .paste-btn{margin-bottom:16px;font-size:13px;min-height:42px}
 textarea.paste{display:block;width:100%;min-height:200px;resize:vertical;background:#141814;border:1px solid var(--line);border-radius:16px;padding:16px;font-size:16px;line-height:1.65;outline:none;margin-bottom:16px}
@@ -211,7 +212,7 @@ function defaultConfig(){return{
   {id:"att140",name:"出勤時間手当",amount:50000,ruleType:"hours",threshold:140,group:"出勤時間手当",mode:"highest"},
   {id:"exec",name:"幹部手当",amount:15000,ruleType:"hours",threshold:150,group:"",mode:"additive"}]}}
 const DEFAULT_PRICES=[["アネホ",2000,"drink"],["コカボム",2000,"drink"],["カフェパミニ",3000,"drink"],["ハーフポンパ",4000,"drink"],["白ワインハーフ",5000,"drink"],["赤ワインハーフ",5000,"drink"],["ポンパ",7000,"drink"],["カフェパ",8000,"drink"],["アスティ",10000,"drink"],["ノンアル1万",10000,"drink"],["白ワイン1万",10000,"drink"],["赤ワイン1万",10000,"drink"],["マバム",15000,"drink"],["ノンアル2万",20000,"drink"],["モエシロ",20000,"drink"],["ノンアル3万",30000,"drink"],["マッスルマッスル",30000,"drink"],["ヴーヴ白",30000,"drink"],["ヴーヴ黄",30000,"drink"],["モエアイス",35000,"drink"],["モエアイスロゼ",35000,"drink"],["モエネクロゼ",35000,"drink"],["推しシャン",40000,"orishan"],["ローランウルトラ",60000,"drink"],["推しシャンゴールド",60000,"orishan"],["推しシャンロゼ",80000,"orishan"],["ソウメイ",100000,"drink"],["ドンペリ",120000,"drink"],["エンジェルブラック",130000,"drink"],["エンジェルカラー",160000,"drink"],["アルマンドゴールド",170000,"drink"],["エンジェルロゼ",190000,"drink"],["アルマンドロゼ",270000,"drink"],["オーパスワン",350000,"drink"]];
-function defaultState(){return{version:1,shifts:[],cashTips:[],monthActuals:[],monthGoals:[],yearGoals:[],
+function defaultState(){return{version:1,shifts:[],cashTips:[],dailyPayEntries:[],monthActuals:[],monthGoals:[],yearGoals:[],
  priceItems:DEFAULT_PRICES.map(p=>({name:p[0],price:p[1],target:p[2]})),
  allowanceOverrides:[],configVersions:[]}}
 let S=defaultState(), user=null, saveTimer=null;
@@ -369,6 +370,27 @@ function backsOf(s,cfg){
  return{byCat:out,total};
 }
 function monthShifts(ym){return S.shifts.filter(s=>monthOf(s.workDate)===ym)}
+/* 旧・日払いの月合計手動上書き（monthActuals.dailyPayAmount）を、
+   記録合計との差額の日付付き追加分へ移行する。移行時点の月合計は変わらない。
+   日付は元の手動分に日付が無いため月末とし、編集・削除できる。 */
+function migrateLegacyDailyPay(state){
+ if(!state||typeof state!=="object")return false;
+ if(!Array.isArray(state.dailyPayEntries))state.dailyPayEntries=[];
+ let changed=false;
+ for(const act of state.monthActuals||[]){
+  if(!act||!act.month||act.dailyPayAmount==null)continue;
+  const auto=(state.shifts||[]).filter(s=>s.workDate&&monthOf(s.workDate)===act.month)
+   .reduce((a,s)=>a+(s.dailyPay||0),0);
+  const diff=act.dailyPayAmount-auto;
+  const id="legacy-daily-pay-"+act.month;
+  if(diff!==0&&!state.dailyPayEntries.some(e=>String(e.id)===id)){
+   state.dailyPayEntries.push({id,entryDate:act.month+"-"+pad(daysInMonth(act.month)),
+    month:act.month,amount:diff,legacy:true});
+  }
+  act.dailyPayAmount=null;changed=true;
+ }
+ return changed;
+}
 function allowanceResults(ym,cfg,days,hours){
  const overrides={};(S.allowanceOverrides||[]).filter(o=>o.month===ym).forEach(o=>overrides[o.allowanceId]=o.granted);
  const items=cfg.allowances.map(a=>{
@@ -405,12 +427,15 @@ function monthSummary(ym){
  const estimate=wage+back+allowanceTotal;
  const act=(S.monthActuals||[]).find(a=>a.month===ym)||{};
  const dailyAuto=shifts.reduce((a,s)=>a+(s.dailyPay||0),0);
- const dailyPay=(act.dailyPayAmount==null)?dailyAuto:act.dailyPayAmount;
+ const dailyExtra=(S.dailyPayEntries||[]).filter(t=>(t.entryDate?monthOf(t.entryDate):t.month)===ym)
+  .reduce((a,t)=>a+(t.amount||0),0);
+ /* 移行前の旧データが残っている場合も、旧・月合計上書き＋追加分として壊さない */
+ const dailyPay=(act.dailyPayAmount==null)?dailyAuto+dailyExtra:act.dailyPayAmount+dailyExtra;
  const furikomi=act.actualAmount||0;
  const cash=(S.cashTips||[]).filter(t=>(t.entryDate?monthOf(t.entryDate):t.month)===ym).reduce((a,t)=>a+(t.amount||0),0);
  const goal=((S.monthGoals||[]).find(g=>g.month===ym)||{}).amount||1000000;
  return{ym,cfg,shifts,days,minutes,hours,wage,back,backByCat,catTotals,allowances,allowanceTotal,
-  estimate,furikomi,dailyPay,dailyAuto,dailyManual:act.dailyPayAmount!=null,cash,
+  estimate,furikomi,dailyPay,dailyAuto,dailyExtra,dailyManual:act.dailyPayAmount!=null,cash,
   houshuu:furikomi+dailyPay,tedori:furikomi+dailyPay+cash,goal,furikomiInput:act.actualAmount!=null};
 }
 function yearSummary(y){
@@ -424,8 +449,9 @@ function yearSummary(y){
  const goal=((S.yearGoals||[]).find(g=>String(g.year)===String(y))||{}).amount||10000000;
  return{year:y,months,days:sum("days"),minutes:sum("minutes"),hours:sum("hours"),wage:sum("wage"),
   back:sum("back"),allowanceTotal:sum("allowanceTotal"),estimate:sum("estimate"),
-  furikomi:sum("furikomi"),dailyPay:sum("dailyPay"),cash:sum("cash"),
-  houshuu:sum("houshuu"),tedori:sum("tedori"),catTotals,backByCat,goal,cfg:getConfig(y+"-12"),furikomiInput:months.some(m=>m.furikomiInput)};
+  furikomi:sum("furikomi"),dailyPay:sum("dailyPay"),dailyAuto:sum("dailyAuto"),dailyExtra:sum("dailyExtra"),cash:sum("cash"),
+  houshuu:sum("houshuu"),tedori:sum("tedori"),catTotals,backByCat,goal,cfg:getConfig(y+"-12"),
+  furikomiInput:months.some(m=>m.furikomiInput),furikomiAllInput:months.every(m=>m.furikomiInput)};
 }
 function fmtHours(min){return Math.floor(min/60)+"h"+pad(Math.round(min%60))+"m"}
 
@@ -465,15 +491,19 @@ async function saveToCloud(){
 }
 async function loadData(){
  const{data,error}=await sb.from("user_data").select("data").eq("user_id",user.id).maybeSingle();
+ let fromCloud=false;
  if(error){
   try{const c=localStorage.getItem("houshuu-log-cache");if(c)S=Object.assign(defaultState(),JSON.parse(c))}catch(e){}
   toast("クラウドの読み込みに失敗しました（"+(error.code?error.code+" ":"")+(error.message||"")+ "）",7000);
- }else if(data&&data.data){S=Object.assign(defaultState(),data.data)}
+ }else if(data&&data.data){S=Object.assign(defaultState(),data.data);fromCloud=true}
  else{
   try{const c=localStorage.getItem("houshuu-log-cache");if(c)S=Object.assign(defaultState(),JSON.parse(c))}catch(e){}
   persist();
  }
+ const migrated=migrateLegacyDailyPay(S);
  try{localStorage.setItem("houshuu-log-cache",JSON.stringify(S))}catch(e){}
+ /* クラウドから読めた場合だけ、移行結果を保存する（読み込み失敗時に上書きしない） */
+ if(migrated&&fromCloud)persist();
 }
 
 /* ---------- view state ---------- */
@@ -481,16 +511,9 @@ const bt=businessToday();
 let view={tab:"home",mode:"month",ym:fmtDate(bt).slice(0,7),year:String(bt.getFullYear()),
  mainOverride:null,expandedDay:null,settingsPage:null,settingsYm:fmtDate(bt).slice(0,7),
  importDate:fmtDate(bt),importText:"",importPreview:null};
-function autoMain(){
- const now=new Date();
- if(view.mode==="month"){
-  const[y,m]=view.ym.split("-").map(Number);
-  const switchDate=new Date(y,m,20); /* 20th of next month (m is 1-based, Date month index m = next) */
-  return now>=switchDate?"tedori":"estimate";
- }else{
-  const switchDate=new Date(+view.year+1,0,20);
-  return now>=switchDate?"tedori":"estimate";
- }
+function autoMain(sum){
+ if(view.mode==="month")return sum&&sum.furikomiInput?"tedori":"estimate";
+ return sum&&sum.furikomiAllInput?"tedori":"estimate";
 }
 function renderNav(){
  const ic=(p)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+p+"</svg>";
@@ -541,7 +564,7 @@ function ring(cx,cy,r,w,color,progress,track){
 window.setMain=k=>{view.mainOverride=k;renderHome()};
 function renderHome(){
  const sum=view.mode==="month"?monthSummary(view.ym):yearSummary(view.year);
- const main=view.mainOverride||autoMain();
+ const main=view.mainOverride||autoMain(sum);
  const vals={estimate:sum.estimate,tedori:sum.tedori,houshuu:sum.houshuu};
  const labs={estimate:"報酬見込",tedori:"手取り",houshuu:"報酬"};
  const dots={estimate:"var(--accent)",tedori:"var(--meter-yellow)",houshuu:"var(--meter-orange)"};
@@ -556,7 +579,6 @@ function renderHome(){
  const order=["estimate","tedori","houshuu"];
  const statVals=[yen(sum.furikomi),yen(sum.dailyPay),yen(sum.cash),yen(sum.back)];
  const fs=Math.max(13,Math.min(18,Math.floor(132/Math.max(...statVals.map(v=>v.length)))));
- const manualBadge=sum.dailyManual?'<span class="badge">手動</span>':'<span class="badge">自動</span>';
  const pencil='<span class="pencil">✎</span>';
  const cfg=sum.cfg;
  const cardCats=cfg.categories.filter(c=>c.kind==="quantity");
@@ -576,7 +598,7 @@ function renderHome(){
   '<div class="stat"><div class="l">出勤日数</div><div class="v" style="font-size:'+fs+'px">'+sum.days+"日</div></div>"+
   '<div class="stat"><div class="l">バック合計</div><div class="v" style="font-size:'+fs+'px">'+yen(sum.back)+"</div></div>"+
   '<div class="stat" onclick="editActual(\'furikomi\')"><div class="l">振込'+pencil+'</div><div class="v'+(sum.furikomiInput?"":" un")+'" style="font-size:'+fs+'px">'+(sum.furikomiInput?yen(sum.furikomi):"未入力")+"</div></div>"+
-  '<div class="stat" onclick="editActual(\'dailyPay\')"><div class="l">日払い'+(view.mode==="month"?manualBadge:"")+pencil+'</div><div class="v" style="font-size:'+fs+'px">'+yen(sum.dailyPay)+"</div></div>"+
+  '<div class="stat" onclick="editActual(\'dailyPay\')"><div class="l">日払い'+pencil+'</div><div class="v" style="font-size:'+fs+'px">'+yen(sum.dailyPay)+"</div></div>"+
   '<div class="stat" onclick="editActual(\'cash\')"><div class="l">現金チップ'+pencil+'</div><div class="v" style="font-size:'+fs+'px">'+yen(sum.cash)+"</div></div></div>";
  html+='<div class="cards">'+cardCats.map(c=>'<div class="mini"><div class="l"><i class="dot"></i>'+esc(c.label)+
   '</div><div class="v">'+num(sum.catTotals[c.id]||0)+"</div></div>").join("")+"</div>";
@@ -679,12 +701,13 @@ window.editActual=kind=>{
 window.editActualMonth=(ym,kind)=>{
  const ms=monthSummary(ym);
  if(kind==="cash"){showCashTips(ym+"-01",ym);return}
- const lab=kind==="furikomi"?"振込":"日払い";
- const cur=kind==="furikomi"?ms.furikomi:ms.dailyPay;
- let h="<h2>"+ym.replace("-","年")+"月 "+lab+"</h2>"+
-  '<div class="field"><label>金額（円）</label><input id="actIn" type="number" inputmode="numeric" value="'+(cur||"")+'"></div>'+
-  '<button class="btn" onclick="saveActual(\''+ym+"','"+kind+'\')">保存</button>';
- if(kind==="dailyPay")h+='<div style="height:10px"></div><button class="btn btn-sub" onclick="resetDaily(\''+ym+'\')">自動に戻す（記録合計 '+yen(ms.dailyAuto)+"）</button>";
+ if(kind==="dailyPay"){
+  const today=fmtDate(businessToday());
+  showDailyPayEntries(monthOf(today)===ym?today:ym+"-01",ym);return;
+ }
+ let h="<h2>"+ym.replace("-","年")+"月 振込</h2>"+
+  '<div class="field"><label>金額（円）</label><input id="actIn" type="number" inputmode="numeric" value="'+(ms.furikomi||"")+'"></div>'+
+  '<button class="btn" onclick="saveActual(\''+ym+"','furikomi')\">保存</button>";
  openSheet(h);
 };
 function actualRow(ym){
@@ -695,10 +718,56 @@ function actualRow(ym){
 window.saveActual=(ym,kind)=>{
  const v=$("#actIn").value===""?null:+$("#actIn").value;
  const r=actualRow(ym);
- if(kind==="furikomi")r.actualAmount=v;else r.dailyPayAmount=v;
+ if(kind==="furikomi"){r.actualAmount=v;view.mainOverride=null}
  persist();closeSheet();render();
 };
-window.resetDaily=ym=>{actualRow(ym).dailyPayAmount=null;persist();closeSheet();render()};
+
+/* ---------- 日払いの追加分（書き忘れ用・日付付き） ---------- */
+window.showDailyPayEntries=(ds,ym)=>{
+ if(migrateLegacyDailyPay(S))persist();
+ const ms=monthSummary(ym);
+ const list=(S.dailyPayEntries||[]).filter(t=>(t.entryDate?monthOf(t.entryDate):t.month)===ym);
+ let h="<h2>日払い（"+ym.replace("-","年")+"月）</h2>"+
+  '<div class="kv"><span>記録分</span><b>'+yen(ms.dailyAuto)+"</b></div>"+
+  '<div class="kv"><span>追加分</span><b>'+yen(ms.dailyExtra)+"</b></div>"+
+  '<div class="kv"><span>合計</span><b>'+yen(ms.dailyPay)+"</b></div><hr>";
+ if(!list.length)h+='<p class="mut">追加分はありません</p>';
+ for(const t of list.slice().sort((a,b)=>(a.entryDate||"")<(b.entryDate||"")?-1:1))
+  h+='<div class="listrow"><span>'+esc(t.entryDate||t.month)+(t.legacy?' <span class="mut">旧手動分</span>':"")+"</span><b>"+yen(t.amount)+
+   '</b><span><button class="btn btn-sub btn-sm" onclick="editDailyPayEntry(\''+t.id+"','"+(ds||"")+"','"+ym+'\')">編集</button> '+
+   '<button class="btn btn-danger btn-sm" onclick="delDailyPayEntry(\''+t.id+"','"+(ds||"")+"','"+ym+'\')">削除</button></span></div>';
+ h+='<div style="height:12px"></div><h3>追加</h3>'+
+  '<div class="row"><div class="field"><label>日付</label><input id="dpDate" type="date" value="'+(ds&&ds.length===10?ds:fmtDate(businessToday()))+'"></div>'+
+  '<div class="field"><label>金額（円）</label><input id="dpAmt" type="number" inputmode="numeric"></div></div>'+
+  '<button class="btn" onclick="addDailyPayEntry(\''+(ds||"")+"','"+ym+'\')">追加する</button>';
+ openSheet(h);
+};
+window.addDailyPayEntry=(ds,ym)=>{
+ const d=$("#dpDate").value,a=+$("#dpAmt").value||0;
+ if(!d||!a){toast("日付と金額を入れてね");return}
+ if(!Array.isArray(S.dailyPayEntries))S.dailyPayEntries=[];
+ S.dailyPayEntries.push({id:uid(),entryDate:d,month:monthOf(d),amount:a});
+ persist();render();showDailyPayEntries(ds||d,ym);
+};
+window.editDailyPayEntry=(id,ds,ym)=>{
+ const t=(S.dailyPayEntries||[]).find(x=>String(x.id)===String(id));if(!t)return;
+ openSheet("<h2>日払いの追加分を編集</h2>"+
+  '<div class="field"><label>日付</label><input id="dpDate" type="date" value="'+(t.entryDate||"")+'"></div>'+
+  '<div class="field"><label>金額（円）</label><input id="dpAmt" type="number" inputmode="numeric" value="'+t.amount+'"></div>'+
+  '<button class="btn" onclick="saveDailyPayEntry(\''+id+"','"+(ds||"")+"','"+ym+'\')">保存</button>');
+};
+window.saveDailyPayEntry=(id,ds,ym)=>{
+ const t=(S.dailyPayEntries||[]).find(x=>String(x.id)===String(id));if(!t)return;
+ const d=$("#dpDate").value,a=+$("#dpAmt").value||0;
+ if(!d||!a){toast("日付と金額を入れてね");return}
+ t.entryDate=d;t.month=monthOf(d);t.amount=a;delete t.legacy;
+ persist();render();showDailyPayEntries(ds||t.entryDate,ym);
+};
+window.delDailyPayEntry=(id,ds,ym)=>{
+ if(!confirm("削除しますか？"))return;
+ S.dailyPayEntries=(S.dailyPayEntries||[]).filter(x=>String(x.id)!==String(id));
+ persist();render();showDailyPayEntries(ds,ym);
+};
 
 /* ---------- sheet ---------- */
 function openSheet(html){$("#sheetRoot").innerHTML='<div class="sheet-bg" onclick="if(event.target===this)closeSheet()"><div class="sheet">'+html+"</div></div>"}
@@ -943,9 +1012,9 @@ function renderImport(){
  let h="<h1>取込</h1>";
  h+='<div class="imp-card"><div class="imp-biz"><span class="biz-badge">営業日</span>'+
   (isBiz?"":'<button class="biz-badge" style="border:0" onclick="resetImportDate()">営業日に戻す</button>')+'</div>'+
-  '<div class="imp-row"><button class="circle-arrow" onclick="moveImportDate(-1)">‹</button>'+
+  '<div class="imp-row"><button class="circle-arrow" aria-label="前日" onclick="moveImportDate(-1)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5 8 12l6.5 7"/></svg></button>'+
   '<div class="imp-center"><input id="impDate" class="imp-date-input" type="date" value="'+view.importDate+'" onchange="if(this.value){view.importDate=this.value;renderImport()}"></div>'+
-  '<button class="circle-arrow" onclick="moveImportDate(1)">›</button></div></div>';
+  '<button class="circle-arrow" aria-label="翌日" onclick="moveImportDate(1)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 5 6.5 7-6.5 7"/></svg></button></div></div>';
  h+='<button class="btn paste-btn" id="pasteBtn" onclick="pasteImport(this)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4a3 3 0 0 1 6 0"/></svg> コピーした内容を貼り付け</button>';
  h+='<div id="pasteMsg" class="mut">'+esc(view.pasteMsg||"")+"</div>";
  h+='<textarea id="impText" class="paste" placeholder="例)&#10;17:00~25:30&#10;チップ50&#10;d7&#10;マバム1&#10;日払い5000">'+esc(view.importText)+"</textarea>";
@@ -1234,6 +1303,7 @@ window.exportData=()=>{
 function mergeImportedData(current,imported){
  const cur=Object.assign(defaultState(),current||{});
  const inc=Object.assign(defaultState(),imported||{});
+ migrateLegacyDailyPay(cur);migrateLegacyDailyPay(inc);
  const mergeBy=(curList,incList,keyOf)=>{
   const seen=new Set((curList||[]).map(keyOf));
   const added=(incList||[]).filter(item=>!seen.has(keyOf(item)));
@@ -1241,6 +1311,8 @@ function mergeImportedData(current,imported){
  };
  const shifts=mergeBy(cur.shifts,inc.shifts,s=>s.workDate||s.id);
  const cashTips=mergeBy(cur.cashTips,inc.cashTips,t=>t.id||((t.entryDate||"")+"|"+(t.month||"")));
+ const dailyPayEntries=mergeBy(cur.dailyPayEntries,inc.dailyPayEntries,
+  t=>t.id||((t.entryDate||"")+"|"+(t.month||"")+"|"+(t.amount||0)));
  const monthActuals=mergeBy(cur.monthActuals,inc.monthActuals,a=>a.month);
  const monthGoals=mergeBy(cur.monthGoals,inc.monthGoals,g=>g.month);
  const yearGoals=mergeBy(cur.yearGoals,inc.yearGoals,g=>String(g.year));
@@ -1254,6 +1326,7 @@ function mergeImportedData(current,imported){
  const state={...inc,...cur,
   shifts:shifts.list.sort(by("workDate")),
   cashTips:cashTips.list.sort(by("entryDate")),
+  dailyPayEntries:dailyPayEntries.list.sort(by("entryDate")),
   monthActuals:monthActuals.list.sort(by("month")),
   monthGoals:monthGoals.list.sort(by("month")),
   yearGoals:yearGoals.list,
@@ -1291,7 +1364,7 @@ window.doImportData=mode=>{
   S=merged.state;persist();
   toast(merged.addedShifts?("取り込みました（記録"+merged.addedShifts+"日を追加）"):"取り込みました（追加の記録はありません）");
  }else{
-  S=Object.assign(defaultState(),data);persist();toast("取り込みました");
+  S=Object.assign(defaultState(),data);migrateLegacyDailyPay(S);persist();toast("取り込みました");
  }
  render();
 };
