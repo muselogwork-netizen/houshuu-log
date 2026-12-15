@@ -21,7 +21,7 @@
  }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN",-apple-system,"Segoe UI",sans-serif;font-weight:400;letter-spacing:normal;background:var(--bg);color:var(--ink);padding-bottom:calc(64px + env(safe-area-inset-bottom));font-size:12.5px;line-height:1.55}
+body{margin:0;min-height:calc(100lvh + 1px);font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN",-apple-system,"Segoe UI",sans-serif;font-weight:400;letter-spacing:normal;background:var(--bg);color:var(--ink);padding-bottom:calc(64px + env(safe-area-inset-bottom));font-size:12.5px;line-height:1.55}
 button{font:inherit;cursor:pointer;color:inherit}input,select,textarea{font:inherit;color:var(--ink);font-size:16px!important}
 .wrap{max-width:480px;margin:0 auto;padding:calc(8px + env(safe-area-inset-top)) 22px 14px}
 h1{font-size:18px;font-weight:700;margin:4px 0 18px;text-align:center}
@@ -158,6 +158,7 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
 .circle-arrow{width:44px;height:44px;flex:none;border-radius:50%;border:0;background:#20261f;color:#c8d2c8;font-size:20px;display:flex;align-items:center;justify-content:center;padding:0;line-height:1}
 .circle-arrow svg{display:block;flex:none}
 .biz-badge{display:inline-block;background:var(--btn);color:#fff;font-weight:600;font-size:12.5px;border-radius:999px;padding:6px 20px}
+.imp-note{color:var(--mut);font-size:10.5px;text-align:center;margin-top:12px;line-height:1.6}
 .paste-btn{margin-bottom:16px;font-size:13px;min-height:42px}
 textarea.paste{display:block;width:100%;min-height:200px;resize:vertical;background:#141814;border:1px solid var(--line);border-radius:16px;padding:16px;font-size:16px;line-height:1.65;outline:none;margin-bottom:16px}
 #pasteMsg{margin:0 0 16px}
@@ -1014,7 +1015,8 @@ function renderImport(){
   (isBiz?"":'<button class="biz-badge" style="border:0" onclick="resetImportDate()">営業日に戻す</button>')+'</div>'+
   '<div class="imp-row"><button class="circle-arrow" aria-label="前日" onclick="moveImportDate(-1)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5 8 12l6.5 7"/></svg></button>'+
   '<div class="imp-center"><input id="impDate" class="imp-date-input" type="date" value="'+view.importDate+'" onchange="if(this.value){view.importDate=this.value;renderImport()}"></div>'+
-  '<button class="circle-arrow" aria-label="翌日" onclick="moveImportDate(1)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 5 6.5 7-6.5 7"/></svg></button></div></div>';
+  '<button class="circle-arrow" aria-label="翌日" onclick="moveImportDate(1)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9.5 5 6.5 7-6.5 7"/></svg></button></div>'+
+  '<div class="imp-note">17時までは前日、17時以降は当日の営業日として表示します。</div></div>';
  h+='<button class="btn paste-btn" id="pasteBtn" onclick="pasteImport(this)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4a3 3 0 0 1 6 0"/></svg> コピーした内容を貼り付け</button>';
  h+='<div id="pasteMsg" class="mut">'+esc(view.pasteMsg||"")+"</div>";
  h+='<textarea id="impText" class="paste" placeholder="例)&#10;17:00~25:30&#10;チップ50&#10;d7&#10;マバム1&#10;日払い5000">'+esc(view.importText)+"</textarea>";
