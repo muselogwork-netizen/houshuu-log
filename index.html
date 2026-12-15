@@ -236,17 +236,34 @@ function getConfig(ym){
  return best?JSON.parse(JSON.stringify(best.config)):defaultConfig();
 }
 function saveConfigFrom(ym,config){
- // その月以降はすべて同じ設定にする: ym以降の既存バージョンは削除し、過去月だけ残す
- S.configVersions=(S.configVersions||[]).filter(v=>v.effectiveFromMonth<ym);
- S.configVersions.push({effectiveFromMonth:ym,config:JSON.parse(JSON.stringify(config))});
- S.configVersions.sort((a,b)=>a.effectiveFromMonth<b.effectiveFromMonth?-1:1);
+ // 時給・読込項目はその月以降に反映する。ただし手当は反映範囲（当月のみ等）を壊さないよう、
+ // 翌月以降のバージョンでは既存の手当を保持する。
+ const nextYm=addMonth(ym,1);
+ const oldNextConfig=getConfig(nextYm);
+ const later=(S.configVersions||[]).filter(v=>v.effectiveFromMonth>ym);
+ const versions=(S.configVersions||[]).filter(v=>v.effectiveFromMonth<ym);
+ versions.push({effectiveFromMonth:ym,config:JSON.parse(JSON.stringify(config))});
+ for(const v of later){
+  const c=JSON.parse(JSON.stringify(config));
+  c.allowances=JSON.parse(JSON.stringify(v.config.allowances||[]));
+  versions.push({effectiveFromMonth:v.effectiveFromMonth,config:c});
+ }
+ // 当月のみの手当があるのに翌月開始バージョンが無いと翌月へ漏れるため、旧手当で作る
+ if((config.allowances||[]).some(a=>a.scope==="month")&&!later.some(v=>v.effectiveFromMonth===nextYm)){
+  const c=JSON.parse(JSON.stringify(config));
+  c.allowances=JSON.parse(JSON.stringify(oldNextConfig.allowances||[]));
+  versions.push({effectiveFromMonth:nextYm,config:c});
+ }
+ versions.sort((a,b)=>a.effectiveFromMonth<b.effectiveFromMonth?-1:1);
+ S.configVersions=versions;
  persist();
 }
 function saveAllowancesScoped(cfg,deleted){
  // 手当ごとに反映範囲を適用する。cfg.allowances の各要素に scope("from"|"month") が付いている。
  // from: その月以降の全月に反映 / month: 当月のみ（翌月以降は変更前の状態を維持）
  const ym=view.settingsYm,nextYm=addMonth(ym,1);
- const clean=a=>{const{scope,...rest}=a;return JSON.parse(JSON.stringify(rest))};
+ // scope は保存して再表示時にも選択を保持する（以前は除去していたため「翌月以降も」に戻っていた）
+ const clean=a=>{const o=JSON.parse(JSON.stringify(a));o.scope=(a.scope==="month")?"month":"from";return o};
  const edited=cfg.allowances||[];
  const oldNextConfig=getConfig(nextYm); // 変更前に翌月へ適用されていた設定
  const applyFrom=list=>{
@@ -1181,17 +1198,69 @@ window.exportData=()=>{
  const a=document.createElement("a");a.href=URL.createObjectURL(blob);
  a.download="houshuu-log-data.json";a.click();URL.revokeObjectURL(a.href);
 };
+function mergeImportedData(current,imported){
+ const cur=Object.assign(defaultState(),current||{});
+ const inc=Object.assign(defaultState(),imported||{});
+ const mergeBy=(curList,incList,keyOf)=>{
+  const seen=new Set((curList||[]).map(keyOf));
+  const added=(incList||[]).filter(item=>!seen.has(keyOf(item)));
+  return{list:[...(curList||[]),...added],added:added.length};
+ };
+ const shifts=mergeBy(cur.shifts,inc.shifts,s=>s.workDate||s.id);
+ const cashTips=mergeBy(cur.cashTips,inc.cashTips,t=>t.id||((t.entryDate||"")+"|"+(t.month||"")));
+ const monthActuals=mergeBy(cur.monthActuals,inc.monthActuals,a=>a.month);
+ const monthGoals=mergeBy(cur.monthGoals,inc.monthGoals,g=>g.month);
+ const yearGoals=mergeBy(cur.yearGoals,inc.yearGoals,g=>String(g.year));
+ // 単価マスターは、記録がまだ無い新規アカウントでは取り込む側を優先する
+ const priceItems=(cur.shifts||[]).length
+  ?mergeBy(cur.priceItems,inc.priceItems,p=>p.name)
+  :{list:inc.priceItems,added:0};
+ const allowanceOverrides=mergeBy(cur.allowanceOverrides,inc.allowanceOverrides,o=>o.month+"|"+o.allowanceId);
+ const configVersions=mergeBy(cur.configVersions,inc.configVersions,v=>v.effectiveFromMonth);
+ const by=(key)=>(a,b)=>String(a[key]||"")<String(b[key]||"")?-1:String(a[key]||"")>String(b[key]||"")?1:0;
+ const state={...inc,...cur,
+  shifts:shifts.list.sort(by("workDate")),
+  cashTips:cashTips.list.sort(by("entryDate")),
+  monthActuals:monthActuals.list.sort(by("month")),
+  monthGoals:monthGoals.list.sort(by("month")),
+  yearGoals:yearGoals.list,
+  priceItems:priceItems.list,
+  allowanceOverrides:allowanceOverrides.list,
+  configVersions:configVersions.list.sort(by("effectiveFromMonth"))};
+ return{state,addedShifts:shifts.added};
+}
+let pendingImportData=null;
 window.importDataFile=input=>{
- const f=input.files[0];if(!f)return;
+ const f=input.files[0];input.value="";if(!f)return;
  const r=new FileReader();
  r.onload=()=>{
   try{
    const data=JSON.parse(r.result);
-   if(!confirm("現在のデータを上書きして取り込みますか？"))return;
-   S=Object.assign(defaultState(),data);persist();toast("取り込みました");render();
-  }catch(e){toast("読み込めませんでした")}
+   if(!data||typeof data!=="object"||!Array.isArray(data.shifts))throw new Error("invalid");
+   pendingImportData=data;
+   openSheet('<h2>データを取り込む</h2>'+
+    '<p class="desc">取り込み方を選んでね。</p>'+
+    '<button class="btn" onclick="doImportData(\'merge\')">合体して取り込む</button>'+
+    '<p class="desc" style="margin:8px 0 16px">今のデータを残して、足りない記録だけ追加します。同じ日付など重なるものは、今のデータを優先します。</p>'+
+    '<button class="btn btn-danger" onclick="doImportData(\'overwrite\')">上書きして取り込む</button>'+
+    '<p class="desc" style="margin:8px 0 16px">今のデータをすべて、ファイルの内容に置き換えます。</p>'+
+    '<button class="btn btn-sub" onclick="pendingImportData=null;closeSheet()">キャンセル</button>');
+  }catch(e){pendingImportData=null;toast("読み込めませんでした")}
  };
  r.readAsText(f);
+};
+window.doImportData=mode=>{
+ const data=pendingImportData;if(!data){closeSheet();return}
+ if(mode==="overwrite"&&!confirm("今のデータをすべて上書きします。よろしいですか？"))return;
+ pendingImportData=null;closeSheet();
+ if(mode==="merge"){
+  const merged=mergeImportedData(S,data);
+  S=merged.state;persist();
+  toast(merged.addedShifts?("取り込みました（記録"+merged.addedShifts+"日を追加）"):"取り込みました（追加の記録はありません）");
+ }else{
+  S=Object.assign(defaultState(),data);persist();toast("取り込みました");
+ }
+ render();
 };
 window.logout=async()=>{await sb.auth.signOut();user=null;render()};
 
