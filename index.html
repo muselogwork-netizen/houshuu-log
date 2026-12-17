@@ -41,11 +41,17 @@ h3{font-size:11.5px;font-weight:700;margin:18px 0 9px}
 .field input:focus,.field select:focus,.field textarea:focus{border-color:var(--accent)}
 .pass-wrap{position:relative}.pass-wrap input{padding-right:44px!important}.pass-eye{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:40px;height:36px;border:0;background:none;color:var(--mut);display:flex;align-items:center;justify-content:center;padding:0}.pass-eye svg{width:21px;height:21px;display:block}.pass-eye.on{color:var(--accent)}
 select{appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='18' viewBox='0 0 14 18'%3E%3Cpath d='M3 6l4-4 4 4M3 12l4 4 4-4' stroke='%239aa79a' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center;padding-right:38px!important}
-.row{display:flex;gap:13px}.row>*{flex:1 1 0;min-width:0}
+.row{display:flex;flex-wrap:wrap;gap:13px}.row>*{flex:1 1 0;min-width:0}
+/* 編集欄をタップしたら、その欄だけ横幅いっぱいに広げて全文を読めるようにする */
+.row>.field:focus-within{flex:1 1 100%}
+.row>input:focus,.row>select:focus,.row>textarea:focus{flex:1 1 100%}
+.field:focus-within label{white-space:normal;overflow:visible;text-overflow:clip}
 input[type=date]{-webkit-appearance:none;appearance:none;min-height:38px}
 .item-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) minmax(0,1fr);gap:13px}
 .item-grid .field{margin-bottom:15px;display:flex;flex-direction:column}
+.item-grid>.field:focus-within{grid-column:1/-1}
 .item-grid .field label{font-size:10.5px;height:14px;line-height:14px;white-space:nowrap;overflow:visible;text-overflow:clip;flex:none}
+.item-grid .field:focus-within label{height:auto;white-space:normal}
 .nav{position:fixed;left:0;right:0;bottom:0;background:#0c0f0c;border-top:1px solid #232823;display:flex;padding:5px 8px calc(5px + env(safe-area-inset-bottom));z-index:20}
 .nav button{flex:1;background:none;border:0;padding:2px 0 1px;font-size:9.5px;font-weight:500;color:#8b948c;display:flex;flex-direction:column;align-items:center;gap:2px}
 .nav button.on{color:var(--accent)}
@@ -771,6 +777,40 @@ window.delDailyPayEntry=(id,ds,ym)=>{
 /* ---------- sheet ---------- */
 function openSheet(html){$("#sheetRoot").innerHTML='<div class="sheet-bg" onclick="if(event.target===this)closeSheet()"><div class="sheet">'+html+"</div></div>"}
 window.closeSheet=()=>{$("#sheetRoot").innerHTML=""};
+/* 編集欄はフォーカス時に広げ、それでも入りきらない長い文字だけ収まる大きさに調整する */
+function fitInputText(el){
+ if(!el||el.tagName!=="INPUT")return;
+ if(["hidden","checkbox","file","date","password"].includes(el.type))return;
+ el.style.removeProperty("font-size");
+ let size=16;
+ for(let i=0;i<4;i++){
+  const cw=el.clientWidth,sw=el.scrollWidth;
+  if(!cw||sw<=cw+1)break;
+  const next=Math.max(11,Math.floor(size*cw/sw*10)/10);
+  if(next>=size)break;
+  size=next;
+  el.style.setProperty("font-size",size+"px","important");
+  if(size<=11)break;
+ }
+}
+document.addEventListener("focusin",e=>{
+ const el=e.target;
+ if(!el||!el.matches||!el.matches("input,textarea"))return;
+ if(["hidden","checkbox","file","date"].includes(el.type))return;
+ fitInputText(el);
+ if(!el.closest(".row,.item-grid"))return;
+ setTimeout(()=>{
+  if(document.activeElement!==el)return;
+  const vh=window.visualViewport?window.visualViewport.height:window.innerHeight;
+  const r=el.getBoundingClientRect();
+  if(r.top<70||r.bottom>vh-70)el.scrollIntoView({block:"center"});
+ },250);
+});
+document.addEventListener("input",e=>{if(document.activeElement===e.target)fitInputText(e.target)});
+document.addEventListener("focusout",e=>{
+ const el=e.target;
+ if(el&&el.tagName==="INPUT")el.style.removeProperty("font-size");
+});
 
 /* ---------- cash tips ---------- */
 function cashOfDay(ds){return (S.cashTips||[]).filter(t=>t.entryDate===ds)}
