@@ -916,6 +916,219 @@ window.saveShift=id=>{
 
 /* ---------- import parser ---------- */
 const ALIASES={"モエネク":"モエネクロゼ","オリシャン":"推しシャン","生搾り":"生絞り","マッスル推しシャン":"推しシャン"};
+/* スクショOCRでよくある誤読を直す（貼り付け文にも適用） */
+function fixOcrMisreads(s){
+ let t=String(s||"")
+  .replace(/[０-９Ａ-Ｚａ-ｚ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0))
+  .replace(/：/g,":").replace(/(\d);(\d)/g,"$1:$2")
+  .replace(/(\d)[ー一](\d)/g,"$1~$2")
+  .replace(/写真\s*を\s*送信\s*し\s*まし\s*た/g,"写真を送信しました")
+  .replace(/([日月火水木金土])\s+曜日/g,"$1曜日").replace(/([日月火水木金土]曜)\s+日/g,"$1日")
+  /* チップの誤読（F¥v710 → チップ10 など） */
+  .replace(/[Ff]\s*[¥￥\\]?\s*[Vv]\s*7/g,"チップ")
+  .replace(/[¥￥]\s*[Vv]\s*7/g,"チップ")
+  .replace(/チ[ッツ]7(?=\d)/g,"チップ")
+  .replace(/チ[ッツ][プブフ]/g,"チップ")
+  /* 項目名の誤読 */
+  .replace(/マバ\s*が\s*ム/g,"マバム").replace(/マバカム/g,"マバム").replace(/マバ厶/g,"マバム")
+  .replace(/モエシ\s*[口□日]/g,"モエシロ")
+  .replace(/ゴコゴールド/g,"ゴールド")
+  .replace(/推しシヤン/g,"推しシャン").replace(/オリシヤン/g,"オリシャン")
+  .replace(/推しシャンロセ/g,"推しシャンロゼ")
+  .replace(/モエネクロセ/g,"モエネクロゼ").replace(/モエアイスロセ/g,"モエアイスロゼ")
+  .replace(/ドンベリ/g,"ドンペリ").replace(/エンシエル/g,"エンジェル")
+  .replace(/アルマント/g,"アルマンド").replace(/ブーヴ/g,"ヴーヴ")
+  .replace(/カフエパ/g,"カフェパ")
+  .replace(/生絞リ/g,"生絞り").replace(/日払イ/g,"日払い")
+  /* カタカナ語の中の「ー」を「一」と読む誤読（ゴ一ルド等） */
+  .replace(/([ァ-ヶ])一(?=[ァ-ヶ])/g,"$1ー")
+  /* カタカナ語の途中に空いた空白（チッ プ / モエ シロ / マ バ ム等） */
+  .replace(/([ァ-ヶー])\s+(?=[ァ-ヶー])/g,"$1")
+  .replace(/(推し|生絞|生搾|日払)\s+(?=[ァ-ヶーりい])/g,"$1");
+ return t;
+}
+/* OCR結果を「日付 / 時間 / 項目ごとに1行、日の間に空行」の形に整形する。
+   名前・ステータスバー・写真送信などの無関係行は落とす。
+   LINE一覧の右側ラベルは送信日なので、営業日はその前日として日付行にする。 */
+function cleanOcrText(text,baseDate){
+ baseDate=baseDate||fmtDate(businessToday());
+ const labelSrc="(今日|昨日|[日月火水木金土]曜日?|\\d{1,2}:\\d{2}|(?:\\d{4}\\/)?\\d{1,2}\\/\\d{1,2}|\\d{1,2}月\\d{1,2}日)";
+ const labelRe=new RegExp("^"+labelSrc+"$");
+ const timeRangeRe=/(\d{1,2}:\d{2}|\d{3,4})\s*[~～〜\-–—−]\s*(\d{1,2}:\d{2}|\d{3,4})(?!\d)/;
+ const knownNames=[];
+ for(const p of S.priceItems||[])knownNames.push(p.name);
+ for(const a in ALIASES)knownNames.push(a);
+ try{for(const c of getConfig(monthOf(baseDate)).categories){knownNames.push(c.label);if(c.alias)knownNames.push(c.alias)}}catch(e){/* 設定が読めなくても続行 */}
+ knownNames.push("生搾り","オリシャン");
+ const itemNames=[...new Set(knownNames.filter(n=>n&&n!=="d"&&n!=="D"))].sort((a,b)=>b.length-a.length);
+ const isPhoto=line=>line.replace(/\s+/g,"").includes("写真を送信しました");
+ const isReport=line=>timeRangeRe.test(line)||itemNames.some(n=>line.includes(n))||/[dD]\d/.test(line.replace(/\s+/g,""));
+ const headerOf=line=>{
+  const m=line.match(new RegExp("^(.+?)\\s+"+labelSrc+"$"));
+  if(m&&!isReport(m[1]))return{name:m[1].trim(),label:m[2]};
+  if(labelRe.test(line))return{name:"",label:line};
+  return null;
+ };
+ /* ---------- 日付変換（parseImportと同じ考え方） ---------- */
+ const dateObj=ds=>new Date(ds+"T00:00:00Z");
+ const fmtObj=d=>d.getUTCFullYear()+"-"+pad(d.getUTCMonth()+1)+"-"+pad(d.getUTCDate());
+ const addDays=(ds,n)=>{const d=dateObj(ds);d.setUTCDate(d.getUTCDate()+n);return fmtObj(d)};
+ const validYMD=(y,mo,da)=>{
+  if(mo<1||mo>12||da<1||da>31)return false;
+  const d=new Date(Date.UTC(y,mo-1,da));
+  return d.getUTCFullYear()===y&&d.getUTCMonth()===mo-1&&d.getUTCDate()===da;
+ };
+ const ymd=(y,mo,da)=>validYMD(y,mo,da)?y+"-"+pad(mo)+"-"+pad(da):null;
+ const WD_INDEX={"日":0,"月":1,"火":2,"水":3,"木":4,"金":5,"土":6};
+ const resolveSentMonthDay=(mo,da)=>{
+  const y=+baseDate.slice(0,4);let ds=ymd(y,mo,da);
+  if(ds&&ds>baseDate)ds=ymd(y-1,mo,da)||ds;
+  return ds;
+ };
+ let prevPlainDate=null;
+ const resolvePlainMonthDay=(mo,da)=>{
+  let y=+baseDate.slice(0,4),ds=ymd(y,mo,da);
+  if(!ds)return null;
+  if(prevPlainDate){
+   while(ds<prevPlainDate&&(dateObj(prevPlainDate)-dateObj(ds))/86400000>182){y++;const n=ymd(y,mo,da);if(!n)break;ds=n}
+   while(ds>prevPlainDate&&(dateObj(ds)-dateObj(prevPlainDate))/86400000>182){y--;const n=ymd(y,mo,da);if(!n)break;ds=n}
+  }else{
+   const diff=(dateObj(ds)-dateObj(baseDate))/86400000;
+   if(diff>182)ds=ymd(y-1,mo,da)||ds;
+   else if(diff<-182)ds=ymd(y+1,mo,da)||ds;
+  }
+  prevPlainDate=ds;return ds;
+ };
+ const labelToBusiness=label=>{
+  if(label==="今日")return addDays(baseDate,-1);
+  if(label==="昨日")return addDays(baseDate,-2);
+  let m=label.match(/^([日月火水木金土])曜日?$/);
+  if(m){
+   const diff=(dateObj(baseDate).getUTCDay()-WD_INDEX[m[1]]+7)%7;
+   return addDays(baseDate,-diff-1);
+  }
+  if(/^\d{1,2}:\d{2}$/.test(label))return addDays(baseDate,-1);
+  m=label.match(/^(?:(\d{4})\/)?(\d{1,2})\/(\d{1,2})$/);
+  if(m){
+   const sent=m[1]?ymd(+m[1],+m[2],+m[3]):resolveSentMonthDay(+m[2],+m[3]);
+   return sent?addDays(sent,-1):null;
+  }
+  m=label.match(/^(\d{1,2})月(\d{1,2})日$/);
+  if(m){const sent=resolveSentMonthDay(+m[1],+m[2]);return sent?addDays(sent,-1):null}
+  return null;
+ };
+ /* ---------- 項目ごとに分ける ---------- */
+ const knownAt=(s,i)=>{
+  for(const name of itemNames)if(s.startsWith(name,i))return name;
+  if((s[i]==="d"||s[i]==="D")&&/\d/.test(s[i+1]||""))return s[i];
+  return null;
+ };
+ const tokenizeItems=str=>{
+  const s=fixOcrMisreads(String(str||"").replace(/\s+/g,""));
+  const tokens=[];let i=0;
+  while(i<s.length){
+   if(/[\/、,・:;|]/.test(s[i])){i++;continue}
+   const name=knownAt(s,i);
+   if(name){
+    const rest=s.slice(i+name.length);
+    const m=rest.match(/^(\d+(?:\.\d+)?)(本|円)?/);
+    if(name==="d"||name==="D")tokens.push("d"+(m?m[1]:""));
+    else tokens.push(name+(m?m[0]:""));
+    i+=name.length+(m?m[0].length:0);continue;
+   }
+   let j=i+1;
+   while(j<s.length&&!/[\/、,・:;|]/.test(s[j])&&!knownAt(s,j))j++;
+   const tok=s.slice(i,j).replace(/^[.…]+|[.…]+$/g,"");
+   if(tok&&!/^[\d.]+$/.test(tok))tokens.push(tok);
+   else if(tok&&tokens.length)tokens[tokens.length-1]+=tok;
+   i=j;
+  }
+  return tokens;
+ };
+ let lines=String(text||"").split(/\r?\n/)
+  .map(l=>fixOcrMisreads(l).replace(/[　\s]+/g," ").trim()).filter(Boolean);
+ if(!lines.length)return "";
+ /* 先頭の時刻だけの行で、次が報告でなければステータスバーの時計として落とす */
+ if(lines.length>1&&/^\d{1,2}:\d{2}$/.test(lines[0])&&!isReport(lines[1]))lines=lines.slice(1);
+ const headers=lines.map(headerOf);
+ const named=headers.filter(h=>h&&h.name);
+ const alone=headers.filter(h=>h&&!h.name);
+ const shortCounts={};
+ for(const line of lines)
+  if(line.length<=20&&!/\d/.test(line)&&!isPhoto(line)&&!isReport(line))
+   shortCounts[line]=(shortCounts[line]||0)+1;
+ const repeated=Object.keys(shortCounts).filter(n=>shortCounts[n]>=2);
+ const hasWeekdayOrTime=alone.some(h=>/^(今日|昨日|[日月火水木金土]曜日?|\d{1,2}:\d{2})$/.test(h.label));
+ const listMode=lines.some(isPhoto)||named.length>0||repeated.length>0||(alone.length>=2&&hasWeekdayOrTime);
+ const nameSet=new Set([...named.map(h=>h.name),...repeated]);
+ const entries=[];let cur=null,pendingDate=null;
+ const startEntry=date=>{
+  cur={date:date||baseDate,time:"",itemsText:""};entries.push(cur);return cur;
+ };
+ const ensureEntry=()=>{
+  if(pendingDate){
+   if(!cur||cur.time||cur.itemsText)startEntry(pendingDate);
+   else cur.date=pendingDate;
+   pendingDate=null;
+  }
+  if(!cur)startEntry(baseDate);
+  return cur;
+ };
+ for(let line of lines){
+  if(isPhoto(line)){pendingDate=null;continue}
+  const h=headerOf(line);
+  if(listMode&&h){pendingDate=labelToBusiness(h.label);continue} /* 名前は落とす */
+  if(nameSet.has(line))continue;
+  if(!listMode){
+   /* 日付見出し（営業日そのもの）。同じ行に報告が続く場合もある */
+   let m=line.match(/^(\d{4})[\/\-年](\d{1,2})[\/\-月](\d{1,2})日?(?:\s*\([日月火水木金土](?:曜日)?\)|\s*[日月火水木金土]曜日?)?(?=\s|$)/);
+   let ds=m?ymd(+m[1],+m[2],+m[3]):null;
+   if(!m&&(m=line.match(/^(\d{1,2})[\/月](\d{1,2})日?(?:\s*\([日月火水木金土](?:曜日)?\)|\s*[日月火水木金土]曜日?)?(?=\s|$)/)))
+    ds=resolvePlainMonthDay(+m[1],+m[2]);
+   if(ds){
+    pendingDate=ds;prevPlainDate=ds;
+    line=line.slice(m[0].length).trim();
+    if(!line)continue;
+   }else if(/^[日月火水木金土]曜日?$/.test(line)){
+    const diff=(dateObj(baseDate).getUTCDay()-WD_INDEX[line[0]]+7)%7;
+    pendingDate=addDays(baseDate,-diff);continue;
+   }else if(line==="今日"||line==="昨日"){
+    pendingDate=labelToBusiness(line);continue;
+   }else if(/^\d{1,2}:\d{2}$/.test(line)){
+    continue; /* 時刻だけの行はステータスバー等として落とす */
+   }
+  }
+  if(isReport(line)){
+   const tm=line.match(timeRangeRe);
+   if(tm){
+    const before=line.slice(0,tm.index).trim();
+    const after=line.slice(tm.index+tm[0].length).trim();
+    if(pendingDate||!cur||cur.time)startEntry(pendingDate||(cur?cur.date:baseDate));
+    pendingDate=null;
+    cur.time=tm[0].replace(/\s+/g,"");
+    /* 時間より前にある項目（名前でなければ）と後ろの項目を1行ずつ */
+    if(before&&isReport(before)&&!nameSet.has(before))cur.itemsText+=" "+before;
+    if(after)cur.itemsText+=" "+after;
+   }else{
+    ensureEntry();
+    cur.itemsText+=" "+line;
+   }
+   continue;
+  }
+  /* 見切れた続き（ドン…等）は直前の日の項目として残す。それ以外（名前・タイトル・ステータスバー）は落とす */
+  if(cur&&(cur.time||cur.itemsText)&&line.length<=20&&/[\d…]/.test(line))
+   cur.itemsText+=" "+line;
+ }
+ /* 折り返しで分かれた項目名（モエシ / 口1等）は、つないでから項目に分ける */
+ const blocks=entries
+  .map(e=>({...e,items:tokenizeItems(e.itemsText)}))
+  .filter(e=>e.time||e.items.length)
+  .map(e=>{
+   const md=(+e.date.slice(5,7))+"/"+(+e.date.slice(8,10));
+   return [md,...(e.time?[e.time]:[]),...e.items].join("\n");
+  });
+ return blocks.join("\n\n");
+}
 function parseImport(text,baseDate){
  const cfg=getConfig(monthOf(baseDate));
  const entries=[];let cur=null,pendingDate=null,prevPlainDate=null;
@@ -931,7 +1144,7 @@ function parseImport(text,baseDate){
  if(catOf(cfg,"drink"))catNames.push({name:"D",cat:catOf(cfg,"drink")});
  catNames.sort((a,b)=>b.name.length-a.name.length);
  const priceNames=Object.keys(priceMap).sort((a,b)=>b.length-a.length);
- const normalize=raw=>String(raw)
+ const normalize=raw=>fixOcrMisreads(String(raw))
   .replace(/[０-９Ａ-Ｚａ-ｚ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0))
   .replace(/(\d),(\d)/g,"$1$2").replace(/[　\s]+/g," ").replace(/：/g,":")
   .replace(/\s*:\s*/g,":").replace(/／/g,"/").replace(/（/g,"(").replace(/）/g,")")
@@ -941,7 +1154,9 @@ function parseImport(text,baseDate){
   for(const name of priceNames)if(s.startsWith(name,i))return true;
   for(const cn of catNames){
    const part=s.slice(i,i+cn.name.length);
-   if(part===cn.name||part.toLowerCase()===cn.name.toLowerCase())return true;
+   if(part!==cn.name&&part.toLowerCase()!==cn.name.toLowerCase())continue;
+   if(cn.name.length===1&&!/\d/.test(s[i+1]||""))continue; /* d/Dは数字が続く時だけドリンク */
+   return true;
   }
   return false;
  };
@@ -966,8 +1181,12 @@ function parseImport(text,baseDate){
   let y=+baseDate.slice(0,4),ds=ymd(y,mo,da);
   if(!ds)return null;
   if(prevPlainDate){
+   /* 昇順（12/31→1/1）と降順（1/2→12/30、OCR整形後）の両方の年またぎに対応 */
    while(ds<prevPlainDate&&(dateObj(prevPlainDate)-dateObj(ds))/86400000>182){
     y++;const next=ymd(y,mo,da);if(!next)break;ds=next;
+   }
+   while(ds>prevPlainDate&&(dateObj(ds)-dateObj(prevPlainDate))/86400000>182){
+    y--;const next=ymd(y,mo,da);if(!next)break;ds=next;
    }
   }else{
    const diff=(dateObj(ds)-dateObj(baseDate))/86400000;
@@ -1025,8 +1244,11 @@ function parseImport(text,baseDate){
   if(line.length<=20&&!/\d/.test(line)&&!isPhoto(line)&&!knownAt(line.replace(/\s+/g,""),0))
    shortCounts[line]=(shortCounts[line]||0)+1;
  const repeatedNames=Object.keys(shortCounts).filter(n=>shortCounts[n]>=2);
- const hasAloneWeekdayOrTime=lines.some(l=>{const h=headerInfo(l);return h&&h.alone&&!/^\d{1,2}\//.test(h.label)});
- const lineMode=lines.some(isPhoto)||namedHeaders.length>0||(hasAloneWeekdayOrTime&&repeatedNames.length>0);
+ const aloneLabels=lines.map(headerInfo).filter(h=>h&&h.alone);
+ const hasAloneWeekdayOrTime=aloneLabels.some(h=>!/^\d{1,2}\//.test(h.label));
+ /* 名前を落としたOCR整形前テキスト（ラベルだけが複数）も一覧形式として扱う。
+    日付だけの複数日貼り付け（12/13→12/14）は営業日見出しなので含めない */
+ const lineMode=lines.some(isPhoto)||namedHeaders.length>0||(hasAloneWeekdayOrTime&&repeatedNames.length>0)||(aloneLabels.length>=2&&hasAloneWeekdayOrTime);
  const nameSet=new Set([...namedHeaders.map(h=>h.name),...repeatedNames]);
  if(lineMode){
   /* 一覧の報告が折り返している場合（モエシ / ロ1 …）は続きの行をつなぐ */
@@ -1049,7 +1271,7 @@ function parseImport(text,baseDate){
   return cur;
  };
  const scanItems=(s,entry)=>{
-  s=s.replace(/\s+/g,"").replace(/チツプ/g,"チップ");
+  s=fixOcrMisreads(s.replace(/\s+/g,""));
   let i=0;
   const readNumber=pos=>{
    const m=s.slice(pos).match(/^(\d+(?:\.\d+)?)(本|円)?/);
@@ -1097,8 +1319,8 @@ function parseImport(text,baseDate){
   const info=headerInfo(line);
   const isLineHeader=info&&(lineMode||info.name);
   if(isLineHeader){
-   /* 先頭の時刻だけの行はステータスバーの可能性が高いので無視 */
-   if(!(li===0&&info.alone&&/^\d{1,2}:\d{2}$/.test(info.label))){
+   /* 先頭の時刻だけの行は、次が報告でなければステータスバーの時計として無視 */
+   if(!(li===0&&info.alone&&/^\d{1,2}:\d{2}$/.test(info.label)&&lines[1]&&!isReportLine(lines[1]))){
     if(cur&&!cur.dateFromText&&entryHasContent(cur)&&!pendingDate){
      /* 報告の後にラベルが来る並び（OCRの列順）なら直前の報告の日付にする */
      cur.workDate=info.business;cur.dateFromText=true;
@@ -1107,6 +1329,8 @@ function parseImport(text,baseDate){
    continue;
   }
   if(lineMode&&nameSet.has(line))continue;
+  if(!lineMode&&info&&info.alone&&/^\d{1,2}:\d{2}$/.test(info.label))continue; /* 時刻だけの行は落とす */
+  if(!lineMode&&info&&info.alone&&(info.label==="今日"||info.label==="昨日")){pendingDate=info.business;continue}
   /* 曜日だけの見出し（通常テキスト）は直近のその曜日を営業日とする */
   if(!lineMode&&/^[日月火水木金土]曜日?$/.test(line)){
    const diff=(dateObj(baseDate).getUTCDay()-WD_INDEX[line[0]]+7)%7;
@@ -1134,6 +1358,7 @@ function parseImport(text,baseDate){
   const content=isReportLine(line);
   if(lineMode&&pendingDate&&!content&&!/\d/.test(line))continue; /* 名前行など */
   if(lineMode&&!pendingDate&&!cur&&!content)continue; /* ステータスバー・タイトルなど */
+  if(!cur&&!pendingDate&&!content&&!/[ぁ-んァ-ヶ一-龠]/.test(line))continue; /* 日本語のないゴミ行 */
   if(pendingDate&&(content||hasTime||/\d/.test(line))){
    ensureEntryForDate(pendingDate);pendingDate=null;
   }
@@ -1382,8 +1607,9 @@ window.ocrImport=async input=>{
   }finally{
    if(worker)try{await worker.terminate()}catch(e){/* ignore */}
   }
-  const text=String(result&&result.data&&result.data.text||"")
+  const rawText=String(result&&result.data&&result.data.text||"")
    .replace(/\r\n?/g,"\n").replace(/\n{3,}/g,"\n\n").trim();
+  const text=cleanOcrText(rawText,view.importDate)||rawText;
   if(!text)throw new Error("文字を読み取れませんでした。別のスクショで試してね");
   view.importText=text;if(ta)ta.value=text;
   setMsg("");
